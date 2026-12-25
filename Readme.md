@@ -105,6 +105,7 @@ $ git push -f origin main
 <br/>
 
 ```shell
+# Remove all branches except main and live-run-through
 $ git checkout main
 $ git branch | grep -vE '^\*|\b(main|live-run-through)\b' | xargs -r git branch -D
 $ git fetch origin --prune
