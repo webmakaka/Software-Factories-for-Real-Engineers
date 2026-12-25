@@ -88,7 +88,11 @@ $ jq --version
 # 1. Clone the course repo
 $ git clone https://github.com/webmakaka/Software-Factories-for-Real-Engineers.git
 $ cd Software-Factories-for-Real-Engineers
+```
 
+<br/>
+
+```shell
 # 2. Clean project history
 $ git checkout --orphan latest_branch
 $ git add -A
@@ -96,7 +100,21 @@ $ git commit -m "Initial commit"
 $ git branch -D main
 $ git branch -m main
 $ git push -f origin main
+```
 
+<br/>
+
+```shell
+$ git checkout main
+$ git branch | grep -vE '^\*|\b(main|live-run-through)\b' | xargs -r git branch -D
+$ git fetch origin --prune
+$ git branch -r | grep '^  origin/' | grep -vE 'origin/(HEAD|main|live-run-through)$' | sed 's/  origin\///' | xargs -r -n 1 git push origin --delete
+```
+
+
+<br/>
+
+```shell
 # 3. Install dependencies
 $ npm install
 
