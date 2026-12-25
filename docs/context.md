@@ -24,7 +24,7 @@
 
 ## Агентское окружение для экспериментирования
 
-- OpenCode CLI с моделью deepseek v4.1:flash
+- OpenCode CLI с моделью DeepSeek V4.1 Flash 1214 Free
 
 ## Ограничения на использование
 
@@ -40,4 +40,4 @@
 
 ## Где мы сейчас. Наш прогресс
 
-Я сейчас смотрю ролик 022 Chart The Map Solution.
+Я сейчас смотрю ролик 036 The Three Kinds Of Review.
