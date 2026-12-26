@@ -17,12 +17,14 @@ import {
 } from "~/components/comment-thread";
 import { db } from "~/db";
 import {
+  bookmarks,
   categories,
   comments,
   courses,
   lessonProgress,
   lessons,
   modules,
+  notes,
   quizzes,
   quizQuestions,
   quizOptions,
@@ -36,6 +38,7 @@ import {
 import { and, asc, desc, eq, or, sql } from "drizzle-orm";
 import { Button } from "~/components/ui/button";
 import { Card, CardContent } from "~/components/ui/card";
+import { Textarea } from "~/components/ui/textarea";
 import {
   AlertTriangle,
   CheckCircle2,
@@ -44,8 +47,11 @@ import {
   ChevronRight,
   Circle,
   Clock,
+  Bookmark,
+  BookmarkCheck,
   Github,
   HelpCircle,
+  NotebookPen,
   MapPin,
   PlayCircle,
   ShieldAlert,
@@ -80,6 +86,11 @@ const editCommentSchema = z.object({
   intent: z.literal("edit-comment"),
   commentId: z.coerce.number().int(),
   body: z.string(),
+});
+
+// A note is capped at 2,000 characters, the same cap the spec sets.
+const saveNoteSchema = z.object({
+  body: z.string().trim().max(2000),
 });
 
 const deleteCommentSchema = z.object({
@@ -172,6 +183,14 @@ function getLessonById(id: number) {
 
 function getModuleById(id: number) {
   return db.select().from(modules).where(eq(modules.id, id)).get();
+}
+
+function getLessonInCourse(courseId: number, lessonId: number) {
+  const lesson = getLessonById(lessonId);
+  if (!lesson) return null;
+  const mod = getModuleById(lesson.moduleId);
+  if (!mod || mod.courseId !== courseId) return null;
+  return lesson;
 }
 
 function getUserById(id: number) {
@@ -271,6 +290,63 @@ function markLessonInProgress(userId: number, lessonId: number) {
     })
     .returning()
     .get();
+}
+
+function getBookmark(userId: number, lessonId: number) {
+  return db
+    .select()
+    .from(bookmarks)
+    .where(
+      and(eq(bookmarks.userId, userId), eq(bookmarks.lessonId, lessonId))
+    )
+    .get();
+}
+
+function toggleBookmark(userId: number, lessonId: number) {
+  const existing = getBookmark(userId, lessonId);
+
+  if (existing) {
+    db.delete(bookmarks).where(eq(bookmarks.id, existing.id)).run();
+    return false;
+  }
+
+  db.insert(bookmarks).values({ userId, lessonId }).run();
+  return true;
+}
+
+function getNote(userId: number, lessonId: number) {
+  return db
+    .select()
+    .from(notes)
+    .where(and(eq(notes.userId, userId), eq(notes.lessonId, lessonId)))
+    .get();
+}
+
+function saveNote(userId: number, lessonId: number, body: string) {
+  const existing = getNote(userId, lessonId);
+  const now = new Date().toISOString();
+
+  if (existing) {
+    return db
+      .update(notes)
+      .set({ body, updatedAt: now })
+      .where(eq(notes.id, existing.id))
+      .returning()
+      .get();
+  }
+
+  return db
+    .insert(notes)
+    .values({ userId, lessonId, body, createdAt: now, updatedAt: now })
+    .returning()
+    .get();
+}
+
+function deleteNote(userId: number, lessonId: number) {
+  // Clearing a note deletes it.
+  db.delete(notes)
+    .where(and(eq(notes.userId, userId), eq(notes.lessonId, lessonId)))
+    .run();
 }
 
 function getLastWatchPosition(userId: number, lessonId: number) {
@@ -689,6 +765,13 @@ export async function loader({ params, request }: Route.LoaderArgs) {
     ? await renderThread(getLessonThread(lessonId))
     : [];
 
+  // The learner's own bookmark and note for this lesson. Both are per-learner,
+  // so a signed-out visitor gets neither.
+  const bookmarked = currentUserId
+    ? !!getBookmark(currentUserId, lessonId)
+    : false;
+  const note = currentUserId ? getNote(currentUserId, lessonId) : undefined;
+
   // Render lesson content from Markdown to HTML server-side
   const contentHtml = lesson.content
     ? await renderMarkdown(lesson.content)
@@ -783,6 +866,8 @@ export async function loader({ params, request }: Route.LoaderArgs) {
     canViewContent,
     canModerate: access.isStaff,
     instructorName: instructor?.name ?? "your instructor",
+    bookmarked,
+    note: note ? { body: note.body } : null,
   };
 }
 
@@ -880,6 +965,36 @@ export async function action({ params, request }: Route.ActionArgs) {
     }
   }
 
+  if (intent === "toggle-bookmark") {
+    await requireContentAccess(request, course.id);
+    if (!getLessonInCourse(course.id, lessonId)) {
+      throw data("Lesson not found", { status: 404 });
+    }
+    toggleBookmark(currentUserId, lessonId);
+    return { ok: true };
+  }
+
+  if (intent === "save-note") {
+    await requireContentAccess(request, course.id);
+    if (!getLessonInCourse(course.id, lessonId)) {
+      throw data("Lesson not found", { status: 404 });
+    }
+
+    const parsed = parseFormData(formData, saveNoteSchema);
+    if (!parsed.success) {
+      throw data("Notes can be at most 2,000 characters.", { status: 400 });
+    }
+
+    // An empty box means the learner cleared their note.
+    if (parsed.data.body.length === 0) {
+      deleteNote(currentUserId, lessonId);
+      return { ok: true };
+    }
+
+    saveNote(currentUserId, lessonId, parsed.data.body);
+    return { ok: true };
+  }
+
   if (intent === "mark-complete") {
     markLessonComplete(currentUserId, lessonId);
     return { success: true };
@@ -966,6 +1081,8 @@ export default function LessonViewer({ loaderData }: Route.ComponentProps) {
     canViewContent,
     canModerate,
     instructorName,
+    bookmarked,
+    note,
   } = loaderData;
   const [autoplay, toggleAutoplay] = useAutoplay();
   const fetcher = useFetcher({ key: `mark-complete-${lesson.id}` });
@@ -1074,6 +1191,9 @@ export default function LessonViewer({ loaderData }: Route.ComponentProps) {
                 {formatDuration(lesson.durationMinutes, true, false, false)}
               </div>
             )}
+            {enrolled && currentUserId && (
+              <BookmarkToggle bookmarked={bookmarked} />
+            )}
             {lesson.githubRepoUrl && (
               <a
                 href={lesson.githubRepoUrl}
@@ -1118,6 +1238,9 @@ export default function LessonViewer({ loaderData }: Route.ComponentProps) {
               </CardContent>
             </Card>
           )}
+
+          {/* Notes */}
+          {enrolled && currentUserId && <LessonNote note={note} />}
 
           {/* Quiz Section */}
           {quiz && enrolled && currentUserId && (
@@ -1237,6 +1360,58 @@ export default function LessonViewer({ loaderData }: Route.ComponentProps) {
         </div>
       </div>
     </div>
+  );
+}
+
+function BookmarkToggle({ bookmarked }: { bookmarked: boolean }) {
+  const fetcher = useFetcher();
+  const isSaving = fetcher.state !== "idle";
+  const shownBookmarked = isSaving ? !bookmarked : bookmarked;
+
+  return (
+    <fetcher.Form method="post">
+      <input type="hidden" name="intent" value="toggle-bookmark" />
+      <Button type="submit" variant="outline" size="sm" disabled={isSaving}>
+        {shownBookmarked ? (
+          <BookmarkCheck className="mr-1.5 size-4" />
+        ) : (
+          <Bookmark className="mr-1.5 size-4" />
+        )}
+        {shownBookmarked ? "Bookmarked" : "Bookmark"}
+      </Button>
+    </fetcher.Form>
+  );
+}
+
+function LessonNote({ note }: { note: { body: string } | null }) {
+  const fetcher = useFetcher();
+  const isSaving = fetcher.state !== "idle";
+
+  return (
+    <Card className="mb-8">
+      <CardContent className="space-y-3 pt-6">
+        <div className="flex items-center gap-2">
+          <NotebookPen className="size-4 text-muted-foreground" />
+          <h2 className="font-semibold">Your notes</h2>
+        </div>
+
+        <fetcher.Form method="post" className="space-y-3">
+          <input type="hidden" name="intent" value="save-note" />
+          <Textarea
+            name="body"
+            rows={6}
+            defaultValue={note?.body ?? ""}
+            placeholder="Only you can read this."
+            className="resize-y"
+          />
+          <div className="flex items-center gap-3">
+            <Button type="submit" size="sm" disabled={isSaving}>
+              {isSaving ? "Saving..." : "Save note"}
+            </Button>
+          </div>
+        </fetcher.Form>
+      </CardContent>
+    </Card>
   );
 }
 
