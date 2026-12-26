@@ -24,7 +24,7 @@
 
 ## Агентское окружение для экспериментирования
 
-- OpenCode CLI с моделью DeepSeek V4.1 Flash 1214 Free
+- OpenCode CLI с моделью DeepSeek V4.1 Flash 1214 Free. 
 
 ## Ограничения на использование
 
@@ -40,4 +40,4 @@
 
 ## Где мы сейчас. Наш прогресс
 
-Я сейчас смотрю ролик 036 The Three Kinds Of Review.
+Текущую сессию начал с просмотра ролика: "046 Rescuing A Legacy Codebase"
